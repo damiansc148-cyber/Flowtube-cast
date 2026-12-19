@@ -25,7 +25,7 @@ jobs:
       - run: unzip -o FlowTube-Cast-YouTube.zip -d build-source
 
       - run: node --test build-source/tests/youtube.test.cjs
-
+      - run: sed -i 's/play-services-cast-framework:23.0.0/play-services-cast-framework:22.0.0/g' build-source/app/build.gradle
       - run: gradle -p build-source :app:assembleDebug --no-daemon
 
       - uses: actions/upload-artifact@v4
