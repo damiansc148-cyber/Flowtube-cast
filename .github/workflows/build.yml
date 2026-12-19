@@ -1,33 +1,26 @@
 name: Build FlowTube Cast
-
 on:
   workflow_dispatch:
   push:
     branches: [main]
-
 jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
-
-    
-
       - run: unzip -o FlowTube-Cast-YouTube.zip -d build-source
-
       - run: node --test build-source/tests/youtube.test.cjs
       - run: sed -i 's/play-services-cast-framework:23.0.0/play-services-cast-framework:22.0.0/g' build-source/app/build.gradle
+      - run: |
+          printf '\ndependencies { implementation platform("org.jetbrains.kotlin:kotlin-bom:1.8.22") }\n' >> build-source/app/build.gradle
       - run: gradle -p build-source :app:assembleDebug --no-daemon
-
       - uses: actions/upload-artifact@v4
         with:
           name: FlowTube-Cast-APK
