@@ -7,7 +7,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
@@ -20,7 +20,7 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - run: sdkmanager "platforms;android-36"
+    
 
       - run: unzip -o FlowTube-Cast-YouTube.zip -d build-source
 
