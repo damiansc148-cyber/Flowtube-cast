@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin"><title>FlowTube DJ · Dual Lab 2.6 · Mix manual</title>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin"><title>FlowTube DJ · Dual Lab 2.6.1 · Diagnóstico</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#11131e;color:#eeedf5;font:clamp(14px,2vw,24px) system-ui,sans-serif;min-height:100vh;display:flex;flex-direction:column;padding:2vw;gap:1.3vw}h1{font-size:1.25em;margin:0;color:#c3a7ff}header{display:flex;justify-content:space-between;align-items:center;gap:12px}#status{color:#c6c9db}.decks{display:grid;grid-template-columns:1fr 1fr;gap:2vw}section{min-width:0}label{display:block;font-weight:bold;margin-bottom:.5em}.screen{width:100%;aspect-ratio:16/9;min-height:200px;background:#000}iframe{width:100%;height:100%;display:block;border:0}.stats{display:grid;grid-template-columns:1fr 1fr;gap:1vw}.panel{padding:.7em;background:#202333;border-radius:8px}#error{color:#ff998e;min-height:1.5em}#local{display:none;gap:8px}body.debug #local{display:flex;flex-wrap:wrap}textarea{width:65%;min-height:2.8em}button,textarea{font:inherit}button{padding:.35em .7em}small{color:#a5a8bd}
 </style></head><body>
-<header><h1>FlowTube DJ · Dual Lab 2.6 · Mix manual</h1><span id="status">Iniciando…</span></header>
+<header><h1>FlowTube DJ · Dual Lab 2.6.1 · Diagnóstico</h1><span id="status">Iniciando…</span></header>
 <div id="local"><textarea id="links" placeholder="Dos o más enlaces individuales de YouTube, uno por línea"></textarea><button id="start">Iniciar</button><button id="next">Siguiente</button><button id="stop">Detener</button></div>
 <div class="decks"><section><label id="labelA">A · esperando</label><div class="screen"><div id="playerA"></div></div></section><section><label id="labelB">B · esperando</label><div class="screen"><div id="playerB"></div></div></section></div>
-<div class="stats"><div class="panel" id="track">Sin lista</div><div class="panel" id="timing">Sin mediciones</div></div><div id="detail">Esperando conexión Cast</div><div id="error"></div><small>Prueba manual: SIGUIENTE inicia el otro reproductor. Tocá SIGUIENTE de nuevo solo cuando ambos reproduzcan música sin publicidad. La lista automática sigue funcionando sin mezclar.</small>
+<div class="stats"><div class="panel" id="track">Sin lista</div><div class="panel" id="timing">Sin mediciones</div></div><div id="detail">Esperando conexión Cast</div><div id="error"></div><small id="trace"></small><small>Prueba manual: SIGUIENTE inicia el otro reproductor. Tocá SIGUIENTE de nuevo solo cuando ambos reproduzcan música sin publicidad. La lista automática sigue funcionando sin mezclar.</small>
 <script>
 'use strict';
 const VID=/^[\w-]{11}$/;
@@ -37,18 +37,18 @@ if(typeof module!=='undefined')module.exports={DualLab,parseQueue};
 // The user explicitly starts the incoming player, then confirms both songs
 // are playing (not advertisements) before any volume adjustment is applied.
 class ManualMixLab extends DualLab {
- constructor(...a){super(...a);this.mix=null;this.mixCount=0;}
- snapshot(){const s=super.snapshot();return {...s,transition:!!this.mix||s.transition,diagnostic:{...s.diagnostic,mix:this.mix?.phase||null,mixCount:this.mixCount}};}
+ constructor(...a){super(...a);this.mix=null;this.mixCount=0;this.trace=[];this.sequentialNext=false;}
+ snapshot(){const s=super.snapshot();return {...s,transition:!!this.mix||s.transition,diagnostic:{...s.diagnostic,mix:this.mix?.phase||null,mixCount:this.mixCount,trace:[...this.trace]}};}
  beginManual(){if(this.mix||this.wait||!this.visible()||this.index<0||this.index+1>=this.queue.length||!this.ready.every(Boolean)||this.states[this.active]!==1)return false;
   const from=this.active,to=1-from,index=this.index+1;
   if(this.call(to,'getPlayerState')!==5||this.cued[to]!==index){this.detail='Siguiente aún no está en espera; volvé a intentar';this.emit();return true;}
-  this.mix={from,to,index,phase:'listen',at:this.clock(),outVol:null,inVol:null};this.call(to,'playVideo');
+  this.mix={from,to,index,phase:'listen',at:this.clock(),outVol:null,inVol:null,seenPlaying:false,stoppedAt:null,outStoppedAt:null};this.call(to,'playVideo');
   this.detail='Inicio manual solicitado. Cuando ambos temas suenen (sin publicidad), tocá SIGUIENTE otra vez para mezclar.';this.emit();return true;
  }
  gain(slot){let n=this.call(slot,'getVolume');return Number.isFinite(n)?Math.min(100,Math.max(0,n)):100;}
  setGain(slot,v){this.call(slot,'setVolume',Math.round(Math.min(100,Math.max(0,v))));}
  confirmMix(){const m=this.mix;if(!m||m.phase!=='listen')return;
-  if(this.states[m.to]!==1||this.states[m.from]!==1){this.detail='Esperá a que ambos estén reproduciendo música y tocá SIGUIENTE';this.emit();return;}
+  if(this.call(m.to,'getPlayerState')!==1||this.call(m.from,'getPlayerState')!==1){this.detail='Esperá a que ambos estén reproduciendo música y tocá SIGUIENTE';this.emit();return;}
   m.outVol=this.gain(m.from);m.inVol=this.gain(m.to);m.phase='fade';m.at=this.clock();this.setGain(m.to,0);
   this.detail='Fundido manual de audio en curso · 6 s';this.emit();
  }
@@ -58,16 +58,29 @@ class ManualMixLab extends DualLab {
   this.restore={slot:m.from,volume:m.outVol};
   this.detail='Cambio completado · próximo preparado cuando se detenga el anterior';this.emit();
  }
- cancelMix(reason){const m=this.mix;if(!m)return;this.mix=null;this.stop(m.to);
+ cancelMix(reason){const m=this.mix;if(!m)return;this.mix=null;this.sequentialNext=true;this.stop(m.to);
   if(m.phase==='fade'){this.setGain(m.from,m.outVol);this.restore={slot:m.to,volume:m.inVol};}
   else this.restore={slot:m.to,volume:null};
-  this.detail=reason;this.emit();
+  this.detail=reason+' · SIGUIENTE cambia normalmente sin mezcla.';this.emit();
  }
  tick(){if(!this.ready.every(Boolean))return;
   if(this.restore&&this.idle(this.restore.slot)){let r=this.restore;this.restore=null;if(r.volume!==null)this.setGain(r.slot,r.volume);if(this.index>=0)this.cue(r.slot,this.index+1);}
   if(!this.mix){super.tick();return;}
   const m=this.mix;if(!this.visible()){this.cancelMix('Pantalla no visible: mezcla cancelada');super.tick();return;}
-  if(m.phase==='listen'&&this.clock()-m.at>90000){this.cancelMix('Prueba manual agotada · continúa la reproducción original');return;}
+  if(m.phase==='listen'){
+   const now=this.clock(), incoming=this.call(m.to,'getPlayerState'), outgoing=this.call(m.from,'getPlayerState');
+   if(incoming===1){m.seenPlaying=true;m.stoppedAt=null;}
+   else if(m.seenPlaying&&[-1,0,2,5].includes(incoming)){
+    if(m.stoppedAt===null)m.stoppedAt=now;
+    if(now-m.stoppedAt>=2000){this.cancelMix('Entrante se detuvo (estado '+incoming+')');return;}
+   }else m.stoppedAt=null;
+   if(incoming===1&&[-1,0,2,5].includes(outgoing)){
+    if(m.outStoppedAt===null)m.outStoppedAt=now;
+    if(now-m.outStoppedAt>=2000){this.finishMix();this.detail='El anterior se detuvo al iniciar el nuevo: continúa un solo video';this.emit();return;}
+   }else m.outStoppedAt=null;
+   if(!m.seenPlaying&&now-m.at>=20000){this.cancelMix('El entrante no llegó a reproducir (estado '+incoming+')');return;}
+   if(now-m.at>=90000){this.cancelMix('Prueba manual agotada');return;}
+  }
   if(m.phase==='fade'){
    if(this.states[m.to]!==1){this.cancelMix('Entrante dejó de reproducir: mezcla cancelada');return;}
    const x=Math.min(1,Math.max(0,(this.clock()-m.at)/6000));
@@ -78,21 +91,25 @@ class ManualMixLab extends DualLab {
   this.emit();
  }
  onState(slot,state){
+  this.trace.push((slot?'B':'A')+':'+state);if(this.trace.length>12)this.trace.shift();
   const m=this.mix;
   if(!m){super.onState(slot,state);return;}
   this.states[slot]=state;
-  if(slot===m.to){if(state===1){if(m.phase==='listen')this.detail='B/A iniciado. Confirmá que ambos temas suenan sin publicidad y tocá SIGUIENTE.';}else if(state===0||state===2||state===-1){this.cancelMix('Entrante detenido: sigue el original');return;}}
-  if(slot===m.from&&state===0){this.finishMix();return;}
+  if(slot===m.to){if(state===1){m.seenPlaying=true;m.stoppedAt=null;if(m.phase==='listen')this.detail='Entrante iniciado. Confirmá que ambos temas suenan sin publicidad y tocá SIGUIENTE.';}else if(m.phase==='listen'){this.detail='Entrante: estado '+state+' · comprobando estabilidad';}else if(state===0||state===2||state===-1){this.cancelMix('Entrante detenido durante fundido');return;}}
+  if(slot===m.from&&state===0){if(this.states[m.to]===1){this.finishMix();return;}this.cancelMix('Terminó el anterior antes de que inicie el siguiente');super.onState(slot,state);return;}
   this.emit();
  }
+ onBlocked(slot){if(this.mix&&slot===this.mix.to)this.cancelMix('YouTube o el navegador bloqueó el inicio del entrante');this.error='Inicio bloqueado en '+(slot?'B':'A');this.emit();}
  onError(slot,code){if(this.mix){this.cancelMix('Error de reproductor durante prueba');}super.onError(slot,code);}
  command(d){if(typeof d==='string')d=JSON.parse(d);if(d?.type==='next'){
   if(this.mix){if(this.mix.phase==='listen')this.confirmMix();return;}
+  if(this.sequentialNext){this.sequentialNext=false;super.command(d);return;}
   if(this.beginManual())return;
  }
  if(this.mix&&['load','stop','pause','previous','select','seek'].includes(d?.type)){
   this.cancelMix('Mezcla cancelada por control manual');
  }
+ if(d?.type==='load'||d?.type==='stop')this.sequentialNext=false;
  super.command(d);}
 }
 if(typeof module!=='undefined')module.exports={DualLab,parseQueue,ManualMixLab};
@@ -104,9 +121,9 @@ const NS='urn:x-cast:com.flowtube.castyoutube',debug=new URLSearchParams(locatio
 const $=id=>document.getElementById(id);
 const stateName=s=>({[-1]:'sin cargar',0:'terminado',1:'reproduciendo',2:'pausado',3:'cargando',5:'en espera'})[s]||String(s);
 function visible(){return document.visibilityState==='visible'&&['playerA','playerB'].every(id=>{let r=$(id)?.getBoundingClientRect();return r&&r.width>=200&&r.height>=200&&Math.max(0,Math.min(r.right,innerWidth)-Math.max(r.left,0))*Math.max(0,Math.min(r.bottom,innerHeight)-Math.max(r.top,0))>r.width*r.height*.5})}
-function send(s){last=s;let d=s.diagnostic;$('status').textContent=s.ready?'Conectado · Lab':'Preparando';$('error').textContent=s.error||'';if(d){$('labelA').textContent='A · '+(d.ready[0]?stateName(d.states[0]):'iniciando');$('labelB').textContent='B · '+(d.ready[1]?stateName(d.states[1]):'iniciando');$('track').textContent=s.index>=0?(s.index+1)+' / '+s.total+' · '+s.title:'Sin lista';$('timing').textContent=d.samples.length?'Último inicio: '+(d.samples.at(-1)/1000).toFixed(2)+' s · '+d.samples.length+' medidos':'Sin mediciones';$('detail').textContent=d.detail;if(s.playing||d.states.includes(3))idleSince=Date.now();}if(ctx&&Date.now()-lastCastSend>=500){lastCastSend=Date.now();try{ctx.setApplicationState(s.playing?'FlowTube Dual Lab · reproduciendo':'FlowTube Dual Lab');ctx.sendCustomMessage(NS,undefined,s);}catch{}}}
+function send(s){last=s;let d=s.diagnostic;$('status').textContent=s.ready?'Conectado · Lab':'Preparando';$('error').textContent=s.error||'';if(d){$('labelA').textContent='A · '+(d.ready[0]?stateName(d.states[0]):'iniciando');$('labelB').textContent='B · '+(d.ready[1]?stateName(d.states[1]):'iniciando');$('track').textContent=s.index>=0?(s.index+1)+' / '+s.total+' · '+s.title:'Sin lista';$('timing').textContent=d.samples.length?'Último inicio: '+(d.samples.at(-1)/1000).toFixed(2)+' s · '+d.samples.length+' medidos':'Sin mediciones';$('detail').textContent=d.detail;$('trace').textContent='Estados A/B: '+(d.trace||[]).join(' · ');if(s.playing||d.states.includes(3))idleSince=Date.now();}if(ctx&&Date.now()-lastCastSend>=500){lastCastSend=Date.now();try{ctx.setApplicationState(s.playing?'FlowTube Dual Lab · reproduciendo':'FlowTube Dual Lab');ctx.sendCustomMessage(NS,undefined,s);}catch{}}}
 function command(d){try{if(typeof d==='string')d=JSON.parse(d);if(d?.type!=='state')idleSince=Date.now();if(!engine){if(d?.type==='load')pending=d;if(d?.type==='stop')pending=null;send(last);return;}engine.command(d);}catch(e){send({...last,error:e.message});}}
-function blocked(slot){if(engine){engine.error='YouTube bloqueó reproducción automática en '+(slot?'B':'A');engine.emit();}}
+function blocked(slot){if(engine){engine.onBlocked(slot);}}
 window.onYouTubeIframeAPIReady=()=>{let players=['playerA','playerB'].map((id,i)=>new YT.Player(id,{width:'100%',height:'100%',playerVars:{origin:location.origin,playsinline:1,controls:1,autoplay:0,enablejsapi:1},events:{onReady:()=>{engine.onReady(i);if(engine.ready.every(Boolean)&&pending){const d=pending;pending=null;command(d);}},onStateChange:e=>engine.onState(i,e.data),onError:e=>engine.onError(i,e.data),onAutoplayBlocked:()=>blocked(i)}}));engine=new ManualMixLab(players,send,visible);};
 function script(src,done){let el=document.createElement('script');el.src=src;el.onload=done||null;el.onerror=()=>send({...last,error:'No se pudo cargar '+src.split('/')[2]});document.head.append(el);}
 if(debug){document.body.classList.add('debug');$('start').onclick=()=>command({type:'load',urls:$('links').value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)});$('next').onclick=()=>command({type:'next'});$('stop').onclick=()=>command({type:'stop'});}else script('https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js',()=>{ctx=cast.framework.CastReceiverContext.getInstance();let opts=new cast.framework.CastReceiverOptions();opts.disableIdleTimeout=true;opts.customNamespaces={[NS]:cast.framework.system.MessageType.JSON};ctx.addCustomMessageListener(NS,event=>command(event.data));ctx.start(opts);});
