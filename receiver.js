@@ -12,8 +12,29 @@ let ctx=null,engine=null,pending=null,lastState={
   error:''
 };
 
+
+// Development receiver: YouTube plays in a visible IFrame, outside CAF's player.
+// Track the real player state and close on real inactivity instead of CAF idle.
+let idleSince=null,idleMode=null,closing=false;
+function checkReceiverIdle(state){
+  if(debug||!ctx||closing)return;
+  let playerState=-1;
+  try{if(engine?.ready&&engine.loaded)playerState=engine.player.getPlayerState();}catch{}
+  if(state.playing&&playerVisible()){
+    idleSince=null;idleMode=null;return;
+  }
+  const mode=(playerState===2||playerState===3)?'paused':'idle';
+  if(idleMode!==mode||idleSince===null){idleMode=mode;idleSince=Date.now();return;}
+  const timeout=mode==='paused'?20*60*1000:5*60*1000;
+  if(Date.now()-idleSince>=timeout){
+    closing=true;
+    ctx.stop();
+  }
+}
+
 function send(state){
   lastState=state;
+  checkReceiverIdle(state);
   if(debug)document.getElementById('status').textContent=state.error||(state.ready?'Listo':'Cargando…');
   if(ctx)try{
     ctx.setApplicationState(state.playing?'Reproduciendo YouTube':state.ready?'FlowTube Cast':'Cargando YouTube');
@@ -98,7 +119,8 @@ if(debug){
     ctx=cast.framework.CastReceiverContext.getInstance();
     const opts=new cast.framework.CastReceiverOptions();
 
-    opts.maxInactivity=3600;
+    // Diagnostic only: CAF does not own this IFrame player.
+    opts.disableIdleTimeout=true;
 
     opts.customNamespaces={
       [NS]:cast.framework.system.MessageType.JSON
@@ -114,3 +136,4 @@ loadScript('https://www.youtube.com/iframe_api');
 setInterval(()=>{
   if(engine)engine.emit();
 },1500);
+
