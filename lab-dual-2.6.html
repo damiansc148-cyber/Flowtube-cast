@@ -1,7 +1,7 @@
-<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin"><title>FlowTube DJ 2.9.2 · Pantalla completa experimental</title>
+<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin"><title>FlowTube DJ 2.9.3 · Pantalla completa experimental</title>
 <style>*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000;color:#eee;font-family:system-ui,sans-serif}.deck{position:absolute;inset:0;background:#000}.deck iframe,.deck>div{display:block;width:100%;height:100%;border:0}#deckA{z-index:2}#deckB{z-index:1;opacity:0}#welcome{position:absolute;inset:0;z-index:3;display:grid;place-content:center;text-align:center;background:#101019;color:#c3a7ff}#welcome[hidden]{display:none}#welcome h1{font-size:clamp(30px,5vw,80px);margin:0}#welcome p{color:#ddd;font-size:clamp(14px,2vw,28px)}#local{display:none}body.debug #local{position:absolute;z-index:5;bottom:0;background:#111;padding:6px;width:100%;display:flex;gap:6px}body.debug #debugStatus{display:block}#debugStatus{display:none}#local textarea{width:50%;min-height:40px} </style></head><body>
 <div class="deck" id="deckA"><div id="playerA"></div></div><div class="deck" id="deckB"><div id="playerB"></div></div>
-<div id="welcome"><h1>FlowTube DJ 2.9.2</h1><p id="status">Preparando reproductores</p></div>
+<div id="welcome"><h1>FlowTube DJ 2.9.3</h1><p id="status">Preparando reproductores</p></div>
 <div id="local"><textarea id="links" placeholder="Enlaces de YouTube"></textarea><button id="start">Iniciar</button><button id="next">Siguiente</button><button id="stop">Detener</button><span id="debugStatus"></span></div>
 <script>
 
@@ -41,7 +41,7 @@ function audioEnvelope(progress){
  return [Math.cos(e*Math.PI/2)*headroom,Math.sin(e*Math.PI/2)*headroom];
 }
 class FullDJ extends DualLab{
- constructor(...a){super(...a);this.mix=null;this.failedIndex=-1;this.mixCount=0;this.restore=null;this.fadeSeconds=20;this.trace=[];this.skipped=new Map();this.recovering=false;this.exhausted=false;this.retryMix=-1;this.config={fade:20,visual:20,manual:20,auto:true,beat:true,prefer:false,adaptive:false};this.queueId=null;this.order=[];this.orderDirty=true;this.standbyDirty=false;}
+ constructor(...a){super(...a);this.mix=null;this.failedIndex=-1;this.mixCount=0;this.restore=null;this.fadeSeconds=20;this.trace=[];this.skipped=new Map();this.recovering=false;this.exhausted=false;this.retryMix=-1;this.retryAt=null;this.config={fade:20,visual:20,manual:20,auto:true,beat:true,prefer:false,adaptive:false};this.queueId=null;this.order=[];this.orderDirty=true;this.standbyDirty=false;}
  unavailable(i){return !!this.queue[i]&&this.skipped.has(this.queue[i].id);}
  nextPlayable(index,step=1){const order=this.order.length===this.queue.length?this.order:this.queue.map((_,i)=>i);let pos=index<0?-1:order.indexOf(index);for(let k=pos+step;k>=0&&k<order.length;k+=step){if(!this.unavailable(order[k]))return order[k];}return -1;}
  refreshOrder(){if(!this.orderDirty||this.mix||this.wait)return;this.orderDirty=false;const old=this.order.length===this.queue.length?this.order:this.queue.map((_,i)=>i),pos=old.indexOf(this.index),prefix=old.slice(0,pos+1),tail=old.slice(pos+1).sort((a,b)=>a-b);while(tail.length){let best=0;if(this.config.beat&&this.config.prefer){const a=this.queue[prefix.at(-1)]?.bpm;let score=tempoDistance(a,this.queue[tail[0]]?.bpm);for(let i=1;i<Math.min(6,tail.length);i++){const d=tempoDistance(a,this.queue[tail[i]]?.bpm);if(d<=.06&&d+.02<score){best=i;score=d;}}}prefix.push(tail.splice(best,1)[0]);}this.order=prefix;if(this.cued[1-this.active]!==this.nextPlayable(this.index))this.standbyDirty=true;}
@@ -61,7 +61,7 @@ class FullDJ extends DualLab{
   // Never start a deck that is already playing or contains a stale item.
   if(!this.idle(to))return false;
   const length=this.fadeLength(index,manual),m={from,to,index,length,manual,visualLength:this.config.visual,visualProgress:0,phase:'starting',requested:this.clock(),start:null,progress:0,stall:null};
-  this.error='';this.mix=m;this.gain(to,0);this.gain(from,100);
+  this.error='';if(this.restore===to)this.restore=null;this.mix=m;this.gain(to,0);this.gain(from,100);
   if(this.cued[to]===index&&this.call(to,'getPlayerState')===5)this.call(to,'playVideo');else{
    const t=this.queue[index],o={videoId:t.id,startSeconds:t.start};this.cued[to]=index;this.call(to,'loadVideoById',o);}
   this.detail='Preparando mezcla audiovisual';this.emit();return true;
@@ -102,8 +102,13 @@ class FullDJ extends DualLab{
   if(!this.visible()){if(this.mix)this.cancel('Pantalla no visible');super.tick();return;}
   this.recovering=true;let recovered=false;try{recovered=this.recoverUnavailable();}finally{this.recovering=false;}if(recovered)return;
   if(this.retryMix>=0&&!this.pausedByUser&&!this.mix&&!this.wait){
-   let n=this.retryMix;if(this.unavailable(n))n=this.nextPlayable(n);this.retryMix=-1;
-   if(n>=0&&n!==this.index){if(this.call(this.active,'getPlayerState')!==1)this.normal(n);else if(!this.begin(n,true))this.retryMix=n;return;}
+   let n=this.retryMix;if(this.unavailable(n))n=this.nextPlayable(n);
+   if(n<0||n===this.index){this.retryMix=-1;this.retryAt=null;}
+   else if(this.call(this.active,'getPlayerState')===0){this.retryMix=-1;this.retryAt=null;this.normal(n);return;}
+   else if(this.begin(n,true)){this.retryMix=-1;this.retryAt=null;this.emit();return;}
+   else {if(this.retryAt===null){this.retryAt=this.clock();if(!this.idle(1-this.active)){this.cued[1-this.active]=-1;this.stop(1-this.active);}}
+    if(this.clock()-this.retryAt>=8000){this.retryMix=-1;this.retryAt=null;this.error='No se pudo preparar el video seleccionado; sigue el actual';}
+    this.emit();return;}
   }
   if(this.restore!==null&&this.idle(this.restore)){const slot=this.restore;this.restore=null;this.gain(slot,100);if(slot!==this.active&&(!this.wait||this.wait.slot!==slot))this.cue(slot,this.nextPlayable(this.index));}
   const m=this.mix;
@@ -130,8 +135,16 @@ class FullDJ extends DualLab{
   if(!this.mix&&!this.wait&&!this.pausedByUser&&this.queue[this.index]?.end!=null&&this.call(this.active,'getPlayerState')===1&&this.remaining()<=0){if(next>=0)this.normal(next);else{this.pausedByUser=true;this.call(this.active,'pauseVideo');this.detail='Lista terminada';this.emit();}}
  }
  onState(slot,state){this.trace.push((slot?'B':'A')+':'+state);if(this.trace.length>12)this.trace.shift();const m=this.mix;
+  // Late events from an old cue or stop must not pause a newly prepared deck.
+  const live=this.call(slot,'getPlayerState');
+  if(state===1&&slot!==this.active&&!m&&Number.isInteger(live)&&live!==1){this.states[slot]=live;this.emit();return;}
   if(m||this.exhausted||this.unavailable(this.cued[slot])){this.states[slot]=state;this.emit();return;}
-  if(slot===this.active&&state===0&&!this.mix)this.retryMix=-1;
+  if(slot===this.active&&state===0&&this.retryMix>=0&&!this.wait&&!this.pausedByUser){const n=this.retryMix;this.retryMix=-1;this.retryAt=null;this.states[slot]=state;this.normal(n);return;}
+  if(slot!==this.active&&state===1&&!this.wait&&this.visible()){
+   this.states[slot]=state;this.call(slot,'pauseVideo');
+   if(this.retryMix>=0){this.error='';this.detail='Preparando video seleccionado';}
+   this.emit();return;
+  }
   if(slot===this.active&&!this.wait&&state===1&&this.visible())this.pausedByUser=false;
   if(slot===this.active&&!this.wait&&state===2&&this.played)this.pausedByUser=true;
   super.onState(slot,state);
@@ -147,22 +160,26 @@ class FullDJ extends DualLab{
  command(d){if(typeof d==='string')d=JSON.parse(d);if(!d||typeof d.type!=='string')return;
   if(d.type==='metadata'){this.updateMetadata(d);return;}
   if(d.type==='settings'){this.configure(d.settings);this.refreshOrder();this.refreshStandby();this.emit();return;}
-  if(d.type==='load'||d.type==='stop'){if(d.type==='load'){parseQueue(d);this.config={fade:20,visual:20,manual:20,auto:true,beat:true,prefer:false,adaptive:false};this.configure(d.settings);}this.cancel('');this.order=[];this.orderDirty=true;this.standbyDirty=false;this.queueId=d.type==='load'&&typeof d.queueId==='string'?d.queueId:null;this.skipped.clear();this.retryMix=-1;this.exhausted=false;this.restore=null;this.mixCount=0;this.failedIndex=-1;if(this.ready.every(Boolean)){this.gain(0,100);this.gain(1,100);}super.command(d);return;}
-  if(d.type==='pause'||d.type==='seek'){this.retryMix=-1;if(this.mix)this.cancel('');super.command(d);return;}
+  if(d.type==='load'||d.type==='stop'){if(d.type==='load'){parseQueue(d);this.config={fade:20,visual:20,manual:20,auto:true,beat:true,prefer:false,adaptive:false};this.configure(d.settings);}this.cancel('');this.order=[];this.orderDirty=true;this.standbyDirty=false;this.queueId=d.type==='load'&&typeof d.queueId==='string'?d.queueId:null;this.skipped.clear();this.retryMix=-1;this.retryAt=null;this.exhausted=false;this.restore=null;this.mixCount=0;this.failedIndex=-1;if(this.ready.every(Boolean)){this.gain(0,100);this.gain(1,100);}super.command(d);return;}
+  if(d.type==='pause'||d.type==='seek'){this.retryMix=-1;this.retryAt=null;if(this.mix)this.cancel('');super.command(d);return;}
   if(['next','previous','select'].includes(d.type)&&this.index>=0){
-   this.retryMix=-1;
+   this.retryMix=-1;this.retryAt=null;this.error='';
    let n=d.type==='select'?d.index:this.nextPlayable(this.index,d.type==='next'?1:-1);
    if(!Number.isInteger(n)||!this.queue[n]||n===this.index)return;
    if(this.unavailable(n)){n=this.nextPlayable(n);if(n<0){this.detail='Video no disponible';this.emit();return;}}
    if(this.exhausted){this.normal(n);return;}
    if(this.mix){
-    if(n!==this.mix.index){this.retryMix=n;this.detail='Selección pendiente; termina la mezcla actual';this.emit();}
+    if(n!==this.mix.index){
+     if(this.mix.phase==='starting'&&this.call(this.mix.to,'getPlayerState')!==1){this.cancel('');this.failedIndex=-1;this.retryMix=n;this.detail='Preparando mezcla seleccionada';}
+     else {this.retryMix=n;this.detail='Selección pendiente; termina la mezcla actual';}
+     this.emit();}
+
     return;
    }
    if(this.call(this.active,'getPlayerState')===1&&!this.pausedByUser&&this.visible()){
     if(this.begin(n,true))return;
     // A deck may still be stopping after a completed crossfade. Queue the requested mix rather than cutting audio.
-    this.retryMix=n;this.detail='Preparando mezcla seleccionada';this.emit();return;
+    this.retryMix=n;this.retryAt=null;this.detail='Preparando mezcla seleccionada';this.emit();return;
    }
    this.normal(n);return;
   }
@@ -189,9 +206,9 @@ function send(s){last=s;let d=s.diagnostic;if(d){
  for(let i=0;i<2;i++){decks[i].style.pointerEvents=i===controlSlot?'auto':'none';const frame=decks[i].querySelector('iframe');if(frame)frame.tabIndex=i===controlSlot?0:-1;}
  if(s.index>=0&&controlSlot!==focusedSlot){focusedSlot=controlSlot;const frame=decks[controlSlot].querySelector('iframe');if(frame&&!debug)try{frame.focus({preventScroll:true});}catch{}}
  $('welcome').hidden=s.index>=0;$('status').textContent=s.ready?'Listo para recibir la lista':'Preparando reproductores';
- $('debugStatus').textContent='FlowTube DJ 2.9.2 · '+d.detail+' · '+d.mixCount+' mezclas · '+(s.error||'');
+ $('debugStatus').textContent='FlowTube DJ 2.9.3 · '+d.detail+' · '+d.mixCount+' mezclas · '+(s.error||'');
  if(s.playing||d.states.includes(3)||d.mix)idleSince=Date.now();
- }if(ctx&&Date.now()-lastCastSend>=500){lastCastSend=Date.now();try{ctx.setApplicationState(s.playing?'FlowTube DJ 2.9.2 · reproduciendo':'FlowTube DJ 2.9.2');ctx.sendCustomMessage(NS,undefined,s);}catch{}}}
+ }if(ctx&&Date.now()-lastCastSend>=500){lastCastSend=Date.now();try{ctx.setApplicationState(s.playing?'FlowTube DJ 2.9.3 · reproduciendo':'FlowTube DJ 2.9.3');ctx.sendCustomMessage(NS,undefined,s);}catch{}}}
 function command(d){try{if(typeof d==='string')d=JSON.parse(d);if(d?.type!=='state')idleSince=Date.now();if(!engine){if(d?.type==='load')pending=d;if(d?.type==='stop')pending=null;send(last);return;}engine.command(d);}catch(e){send({...last,error:e.message});}}
 function blocked(slot){if(engine){engine.onBlocked(slot);}}
 window.onYouTubeIframeAPIReady=()=>{let players=['playerA','playerB'].map((id,i)=>new YT.Player(id,{width:'100%',height:'100%',playerVars:{origin:location.origin,playsinline:1,controls:1,disablekb:0,autoplay:0,enablejsapi:1},events:{onReady:()=>{engine.onReady(i);if(engine.ready.every(Boolean)&&pending){const d=pending;pending=null;command(d);}},onStateChange:e=>engine.onState(i,e.data),onError:e=>engine.onError(i,e.data),onAutoplayBlocked:()=>blocked(i)}}));engine=new FullDJ(players,send,visible);};
