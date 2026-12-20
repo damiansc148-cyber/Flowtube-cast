@@ -1,7 +1,7 @@
-<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin"><title>FlowTube DJ 2.8.1 · Pantalla completa experimental</title>
-<style>*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000;color:#eee;font-family:system-ui,sans-serif}.deck{position:absolute;inset:0;background:transparent;isolation:isolate}.deck iframe,.deck>div{display:block;width:100%;height:100%;border:0;transform:translateZ(0);will-change:filter,opacity;backface-visibility:hidden}#deckA{z-index:2}#deckB{z-index:1}#playerB{opacity:0}#welcome{position:absolute;inset:0;z-index:3;display:grid;place-content:center;text-align:center;background:#101019;color:#c3a7ff}#welcome[hidden]{display:none}#welcome h1{font-size:clamp(30px,5vw,80px);margin:0}#welcome p{color:#ddd;font-size:clamp(14px,2vw,28px)}#local{display:none}body.debug #local{position:absolute;z-index:5;bottom:0;background:#111;padding:6px;width:100%;display:flex;gap:6px}body.debug #debugStatus{display:block}#debugStatus{display:none}#local textarea{width:50%;min-height:40px} </style></head><body>
+<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin"><title>FlowTube DJ 2.8.2 · Pantalla completa experimental</title>
+<style>*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000;color:#eee;font-family:system-ui,sans-serif}.deck{position:absolute;inset:0;background:#000}.deck iframe,.deck>div{display:block;width:100%;height:100%;border:0}#deckA{z-index:2}#deckB{z-index:1;opacity:0}#welcome{position:absolute;inset:0;z-index:3;display:grid;place-content:center;text-align:center;background:#101019;color:#c3a7ff}#welcome[hidden]{display:none}#welcome h1{font-size:clamp(30px,5vw,80px);margin:0}#welcome p{color:#ddd;font-size:clamp(14px,2vw,28px)}#local{display:none}body.debug #local{position:absolute;z-index:5;bottom:0;background:#111;padding:6px;width:100%;display:flex;gap:6px}body.debug #debugStatus{display:block}#debugStatus{display:none}#local textarea{width:50%;min-height:40px} </style></head><body>
 <div class="deck" id="deckA"><div id="playerA"></div></div><div class="deck" id="deckB"><div id="playerB"></div></div>
-<div id="welcome"><h1>FlowTube DJ 2.8.1</h1><p id="status">Preparando reproductores</p></div>
+<div id="welcome"><h1>FlowTube DJ 2.8.2</h1><p id="status">Preparando reproductores</p></div>
 <div id="local"><textarea id="links" placeholder="Enlaces de YouTube"></textarea><button id="start">Iniciar</button><button id="next">Siguiente</button><button id="stop">Detener</button><span id="debugStatus"></span></div>
 <script>
 'use strict';
@@ -101,25 +101,14 @@ const $=id=>document.getElementById(id);
 const stateName=s=>({[-1]:'sin cargar',0:'terminado',1:'reproduciendo',2:'pausado',3:'cargando',5:'en espera'})[s]||String(s);
 function visible(){return document.visibilityState==='visible'&&innerWidth>=200&&innerHeight>=200;}
 function send(s){last=s;let d=s.diagnostic;if(d){
- const decks=[$('deckA'),$('deckB')],frames=[$('playerA'),$('playerB')],active=d.active==='B'?1:0;
- // Keep the outgoing image solid underneath. Fade the incoming iframe itself
- // on top, not the enclosing section. Use a filter when supported so browser
- // compositing can establish its own intermediate surface; no video capture.
- const fading=d.mix==='fade',top=fading?d.to:active;
- for(let i=0;i<2;i++){
-  const gain=fading?(i===d.to?Math.min(1,Math.max(0,d.progress)):1):(i===active?1:0);
-  const z=i===top?'2':'1';if(decks[i].style.zIndex!==z)decks[i].style.zIndex=z;
-  const frame=frames[i];if(!frame)continue;
-  if(typeof CSS!=='undefined'&&CSS.supports('filter','opacity(0.5)')){
-   const opacity=gain===0?'0':'1',filter='opacity('+gain.toFixed(4)+')';
-   if(frame.style.opacity!==opacity)frame.style.opacity=opacity;
-   if(frame.style.filter!==filter)frame.style.filter=filter;
-  }else{const opacity=gain.toFixed(4);if(frame.style.opacity!==opacity)frame.style.opacity=opacity;frame.style.filter='';}
- }
+ const a=$('deckA'),b=$('deckB'),decks=[a,b],from=d.active==='B'?1:0,to=1-from;
+ // Restore the original unfiltered video layers. When mixing, fade the incoming container above the outgoing one.
+ const fading=d.mix==='fade',top=fading?d.to:from;
+ for(let i=0;i<2;i++){const z=i===top?'2':'1',opacity=String(fading?(i===d.to?Math.min(1,Math.max(0,d.progress)):1):(i===from?1:0));if(decks[i].style.zIndex!==z)decks[i].style.zIndex=z;if(decks[i].style.opacity!==opacity)decks[i].style.opacity=opacity;}
  $('welcome').hidden=s.index>=0;$('status').textContent=s.ready?'Listo para recibir la lista':'Preparando reproductores';
- $('debugStatus').textContent='FlowTube DJ 2.8.1 · '+d.detail+' · '+d.mixCount+' mezclas · '+(s.error||'');
+ $('debugStatus').textContent='FlowTube DJ 2.8.2 · '+d.detail+' · '+d.mixCount+' mezclas · '+(s.error||'');
  if(s.playing||d.states.includes(3)||d.mix)idleSince=Date.now();
- }if(ctx&&Date.now()-lastCastSend>=500){lastCastSend=Date.now();try{ctx.setApplicationState(s.playing?'FlowTube DJ 2.8.1 · reproduciendo':'FlowTube DJ 2.8.1');ctx.sendCustomMessage(NS,undefined,s);}catch{}}}
+ }if(ctx&&Date.now()-lastCastSend>=500){lastCastSend=Date.now();try{ctx.setApplicationState(s.playing?'FlowTube DJ 2.8.2 · reproduciendo':'FlowTube DJ 2.8.2');ctx.sendCustomMessage(NS,undefined,s);}catch{}}}
 function command(d){try{if(typeof d==='string')d=JSON.parse(d);if(d?.type!=='state')idleSince=Date.now();if(!engine){if(d?.type==='load')pending=d;if(d?.type==='stop')pending=null;send(last);return;}engine.command(d);}catch(e){send({...last,error:e.message});}}
 function blocked(slot){if(engine){engine.onBlocked(slot);}}
 window.onYouTubeIframeAPIReady=()=>{let players=['playerA','playerB'].map((id,i)=>new YT.Player(id,{width:'100%',height:'100%',playerVars:{origin:location.origin,playsinline:1,controls:1,autoplay:0,enablejsapi:1},events:{onReady:()=>{engine.onReady(i);if(engine.ready.every(Boolean)&&pending){const d=pending;pending=null;command(d);}},onStateChange:e=>engine.onState(i,e.data),onError:e=>engine.onError(i,e.data),onAutoplayBlocked:()=>blocked(i)}}));engine=new FullDJ(players,send,visible);};
