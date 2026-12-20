@@ -26,8 +26,8 @@ class Engine{
  load(input){let parsed=parseInput(input);this.error='';this.skips=0;this.lastErrorIndex=null;this.blocked=false;
   if(!this.ready||!this.visible()){this.pending=input;this.emit();return;}
   this.pending=null;this.loaded=true;this.expected=parsed.videos?.length||0;
-  const data={listType:'playlist',list:parsed.playlist||parsed.videos,index:0,startSeconds:0};
-  try{this.player.loadPlaylist(data);}catch(e){this.loaded=false;this.error='Error al cargar la playlist';}this.emit();
+  // Playlist IDs use object syntax; a queue of video IDs uses positional syntax.
+  try{if(parsed.playlist)this.player.loadPlaylist({listType:'playlist',list:parsed.playlist,index:0,startSeconds:0});else this.player.loadPlaylist(parsed.videos,0,0);}catch(e){this.loaded=false;this.error='Error al cargar la playlist';}this.emit();
  }
  onVisible(){if(!this.visible()){if(this.ready&&this.loaded)this.player.pauseVideo();return;}if(this.ready&&this.pending){const input=this.pending;this.pending=null;this.load(input);}}
  onState(state){if(state===1){this.error='';this.lastErrorIndex=null;this.skips=0;if(!this.visible())this.player.pauseVideo();}this.emit();}
