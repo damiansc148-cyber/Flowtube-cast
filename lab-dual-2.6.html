@@ -53,7 +53,7 @@ class FullDJ extends DualLab{
  refreshOrder(){if(!this.orderDirty||this.mix||this.wait||this.retryMix>=0)return;this.orderDirty=false;const old=this.order.length===this.queue.length?this.order:this.queue.map((_,i)=>i),pos=old.indexOf(this.index),prefix=old.slice(0,pos+1),tail=old.slice(pos+1).sort((a,b)=>this.manualOrder?this.manualOrder.indexOf(a)-this.manualOrder.indexOf(b):this.config.shuffle?this.shuffleRank.indexOf(a)-this.shuffleRank.indexOf(b):a-b);while(tail.length){let best=0;if(!this.manualOrder&&this.config.beat&&this.config.prefer){const a=this.queue[prefix.at(-1)]?.bpm;let score=tempoDistance(a,this.queue[tail[0]]?.bpm);for(let i=1;i<Math.min(6,tail.length);i++){const d=tempoDistance(a,this.queue[tail[i]]?.bpm);if(d<=.06&&d+.02<score){best=i;score=d;}}}prefix.push(tail.splice(best,1)[0]);}this.order=prefix;if(this.cued[1-this.active]!==this.nextPlayable(this.index))this.standbyDirty=true;}
  refreshStandby(){if(!this.standbyDirty||this.mix||this.wait||this.retryMix>=0||this.index<0||this.restore!==null)return;const slot=1-this.active;if(!this.idle(slot))return;this.standbyDirty=false;const n=this.nextPlayable(this.index);if(n>=0)this.cue(slot,n);}
  updateMetadata(d){if((d.queueId??null)!==this.queueId||!Array.isArray(d.updates)||d.updates.length>50)return;for(const u of d.updates){const t=this.queue[u.index];if(!t||u.id!==t.id)continue;const start=Number.isFinite(u.start)&&u.start>=0&&u.start<86400?u.start:0,end=Number.isFinite(u.end)&&u.end>start&&u.end<86400?u.end:null,bpm=validTempo(u.bpm)?u.bpm:null,span=Number.isFinite(u.span)&&u.span>0?u.span:null;if(t.start!==start&&this.cued[1-this.active]===u.index)this.standbyDirty=true;if(t.bpm!==bpm)this.orderDirty=true;Object.assign(t,{start,end,bpm,span});}this.refreshOrder();this.refreshStandby();this.emit();}
- snapshot(){const s=super.snapshot(),m=this.mix,skippedIndices=this.queue.flatMap((t,i)=>this.skipped.has(t.id)?[i]:[]);return {...s,receiverVersion:'3.1',loop:this.config.loop,previousIndex:this.nextPlayable(this.index,-1),shuffle:this.config.shuffle,queueId:this.queueId,order:this.order.length===this.queue.length?[...this.order]:this.queue.map((_,i)=>i),nextIndex:this.nextPlayable(this.index),targetIndex:this.retryMix>=0?this.retryMix:m?.index??this.wait?.index??null,skippedIndices,skippedCount:skippedIndices.length,removedIndices:[...this.removed],availableTotal:this.queue.filter((_,i)=>!this.unavailable(i)).length,transition:!!m||s.transition,diagnostic:{...s.diagnostic,mix:m?.phase||null,from:m?.from??this.active,to:m?.to??1-this.active,progress:m?.progress||0,visualProgress:m?.visualProgress??m?.progress??0,mixCount:this.mixCount,trace:[...this.trace],skippedCount:skippedIndices.length}};}
+ snapshot(){const s=super.snapshot(),m=this.mix,skippedIndices=this.queue.flatMap((t,i)=>this.skipped.has(t.id)?[i]:[]);return {...s,receiverVersion:'3.1',receiverBuild:2,loop:this.config.loop,previousIndex:this.nextPlayable(this.index,-1),shuffle:this.config.shuffle,queueId:this.queueId,order:this.order.length===this.queue.length?[...this.order]:this.queue.map((_,i)=>i),nextIndex:this.nextPlayable(this.index),targetIndex:this.retryMix>=0?this.retryMix:m?.index??this.wait?.index??null,skippedIndices,skippedCount:skippedIndices.length,removedIndices:[...this.removed],availableTotal:this.queue.filter((_,i)=>!this.unavailable(i)).length,transition:!!m||s.transition,diagnostic:{...s.diagnostic,mix:m?.phase||null,from:m?.from??this.active,to:m?.to??1-this.active,progress:m?.progress||0,visualProgress:m?.visualProgress??m?.progress??0,mixCount:this.mixCount,trace:[...this.trace],skippedCount:skippedIndices.length}};}
  gain(slot,v){this.call(slot,'setVolume',Math.round(Math.max(0,Math.min(100,v))));}
  remaining(){const t=this.queue[this.index],dur=this.call(this.active,'getDuration'),pos=this.call(this.active,'getCurrentTime');if(!t||!Number.isFinite(dur)||dur<=0||!Number.isFinite(pos))return Infinity;return Math.min(dur,t.end??dur)-pos;}
  configure(settings){
@@ -126,11 +126,13 @@ class FullDJ extends DualLab{
     else if(now-m.requested>=(m.manual?25000:10000)){this.cancel('El video seleccionado todavía no inició; sigue el actual');if(a===0)this.normal(m.index);return;}
    }else{
     if(b!==1){if(m.stall===null)m.stall=now;if(now-m.stall>=(b===3?5000:2000)){this.cancel('El segundo reproductor se detuvo; se mantiene reproducción normal');if(a===0)this.normal(m.index);return;}this.emit();return;}
-    if(m.stall!==null){m.start+=now-m.stall;m.stall=null;}
+    if(m.stall!==null){const delay=now-m.stall;m.start+=delay;if(m.handoff)m.handoff.start+=delay;m.stall=null;}
     if(a===0){this.finish();return;}
     // Match FlowTube DJ original: eased equal-power audio with overlap headroom.
-    const p=Math.min(1,Math.max(0,(now-m.start)/(m.length*1000)));m.progress=p;
-    m.visualProgress=visualEnvelope((now-m.start)/1000,m.length,m.visualLength);
+    let p;
+    if(m.handoff){const h=m.handoff,x=Math.max(0,Math.min(1,(now-h.start)/h.duration));p=h.progress+(1-h.progress)*x;const q=x*x*(3-2*x);m.visualProgress=h.visual+(1-h.visual)*q;}
+    else{p=Math.min(1,Math.max(0,(now-m.start)/(m.length*1000)));m.visualProgress=visualEnvelope((now-m.start)/1000,m.length,m.visualLength);}
+    m.progress=p;
     const [out,inc]=audioEnvelope(p);
     this.gain(m.from,100*out);this.gain(m.to,100*inc);
     if(p>=1){this.finish();return;}
@@ -191,8 +193,10 @@ class FullDJ extends DualLab{
    if(this.exhausted){this.normal(n);return;}
    if(this.mix){
     if(n!==this.mix.index){
-     if(this.mix.phase==='starting'&&this.call(this.mix.to,'getPlayerState')!==1){this.cancel('');this.failedIndex=-1;this.retryMix=n;this.detail='Preparando mezcla seleccionada';}
-     else {this.retryMix=n;this.detail='Selección pendiente; termina la mezcla actual';}
+     if(this.mix.phase==='starting'){this.cancel('');this.failedIndex=-1;this.retryMix=n;this.detail='Preparando mezcla seleccionada';}
+     else {this.retryMix=n;const m=this.mix;
+      if(!m.handoff){const left=Math.max(120,(1-m.progress)*m.length*1000);m.handoff={start:this.clock(),duration:Math.min(2500,left),progress:m.progress,visual:m.visualProgress};}
+      this.detail='Cerrando mezcla anterior suavemente para iniciar selección';}
      this.emit();}
 
     return;
