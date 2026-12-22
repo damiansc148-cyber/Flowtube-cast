@@ -3,6 +3,8 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+permissions:
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -21,7 +23,34 @@ jobs:
       - run: |
           printf '\ndependencies { implementation platform("org.jetbrains.kotlin:kotlin-bom:1.8.22") }\n' >> build-source/app/build.gradle
       - run: gradle -p build-source :app:assembleDebug --no-daemon
+      - name: Sign APK with permanent FlowTube certificate
+        shell: bash
+        env:
+          FLOWTUBE_SIGNING_PEM: ${{ secrets.FLOWTUBE_SIGNING_PEM }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$FLOWTUBE_SIGNING_PEM"
+          pem="$(mktemp "$RUNNER_TEMP/flowtube.XXXXXX.pem")"
+          p12="$(mktemp "$RUNNER_TEMP/flowtube.XXXXXX.p12")"
+          trap 'rm -f "$pem" "$p12"' EXIT
+          printf '%s\n' "$FLOWTUBE_SIGNING_PEM" > "$pem"
+          unset FLOWTUBE_SIGNING_PEM
+          export FLOWTUBE_TEMP_PASSWORD="$(openssl rand -hex 32)"
+          expected=e879b7627cbba4b74b420eb653cf537ae4f324e9f60e2f10c4c3d79811f0808c
+          actual="$(openssl x509 -in "$pem" -outform DER | sha256sum | cut -d ' ' -f 1)"
+          test "$actual" = "$expected"
+          openssl pkcs12 -export -in "$pem" -inkey "$pem" -name flowtube -out "$p12" -passout env:FLOWTUBE_TEMP_PASSWORD
+          apksigner="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          test -x "$apksigner"
+          mkdir -p signed-apk
+          "$apksigner" sign --ks "$p12" --ks-key-alias flowtube --ks-pass env:FLOWTUBE_TEMP_PASSWORD --key-pass env:FLOWTUBE_TEMP_PASSWORD --out signed-apk/app-debug.apk build-source/app/build/outputs/apk/debug/app-debug.apk
+          unset FLOWTUBE_TEMP_PASSWORD
+          "$apksigner" verify --verbose --print-certs signed-apk/app-debug.apk | tee "$RUNNER_TEMP/flowtube-signature.txt"
+          grep -Fx "Signer #1 certificate SHA-256 digest: $expected" "$RUNNER_TEMP/flowtube-signature.txt"
+          grep -Fx "Number of signers: 1" "$RUNNER_TEMP/flowtube-signature.txt"
       - uses: actions/upload-artifact@v4
         with:
           name: FlowTube-Cast-APK
-          path: build-source/app/build/outputs/apk/debug/app-debug.apk
+          path: signed-apk/app-debug.apk
+          if-no-files-found: error
