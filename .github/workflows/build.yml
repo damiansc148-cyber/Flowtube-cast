@@ -47,7 +47,7 @@ jobs:
           "$apksigner" sign --ks "$p12" --ks-key-alias flowtube --ks-pass env:FLOWTUBE_TEMP_PASSWORD --key-pass env:FLOWTUBE_TEMP_PASSWORD --out signed-apk/app-debug.apk build-source/app/build/outputs/apk/debug/app-debug.apk
           unset FLOWTUBE_TEMP_PASSWORD
           "$apksigner" verify --verbose --print-certs signed-apk/app-debug.apk | tee "$RUNNER_TEMP/flowtube-signature.txt"
-          grep -Fx "Signer #1 certificate SHA-256 digest: $expected" "$RUNNER_TEMP/flowtube-signature.txt"
+          grep -E "^(Signer #1|V[0-9.]+ Signer):? certificate SHA-256 digest: $expected$" "$RUNNER_TEMP/flowtube-signature.txt"
           grep -Fx "Number of signers: 1" "$RUNNER_TEMP/flowtube-signature.txt"
       - uses: actions/upload-artifact@v4
         with:
